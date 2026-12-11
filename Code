@@ -1,0 +1,290 @@
+# Agricultural-Commodities-
+
+
+import yfinance as yf
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+
+# 1 MARKET DATA
+
+tickers = {
+    "SB=F": "Sugar",
+    "CC=F": "Cocoa",
+    "KC=F": "Coffee"
+}
+
+prices = yf.download(
+    list(tickers.keys()),
+    period="5y",
+    auto_adjust=False
+)["Close"]
+
+prices = prices.rename(columns=tickers)
+prices = prices.sort_index()
+
+print("\n===== MARKET DATA =====")
+print(prices.tail())
+
+
+# 2 DATA CHECK
+
+print("\n===== DATA QUALITY =====")
+print("Missing values:")
+print(prices.isna().sum())
+
+print(f"\nNumber of observations: {len(prices)}")
+
+if prices.empty or (prices <= 0).any().any():
+    raise ValueError("Empty dataset or non-positive prices.")
+
+
+# 3 RETURNS
+
+
+returns = prices.pct_change(fill_method=None).dropna()
+
+log_returns = np.log(
+    prices / prices.shift(1)
+).dropna()
+
+print("\n===== DAILY LOG RETURNS =====")
+print(log_returns.tail().round(4))
+
+
+# 4 ROLLING VOL
+
+
+vol_20d = log_returns.rolling(20).std() * np.sqrt(252)
+vol_60d = log_returns.rolling(60).std() * np.sqrt(252)
+
+print("\n===== ANNUALISED VOLATILITY =====")
+
+print("\n20-day volatility (%):")
+print((vol_20d.iloc[-1] * 100).round(2))
+
+print("\n60-day volatility (%):")
+print((vol_60d.iloc[-1] * 100).round(2))
+
+
+# 5 VOLATILITY Z-SCORE
+
+z_score = (
+    vol_20d - vol_20d.mean()
+) / vol_20d.std()
+
+print("\n===== VOLATILITY Z-SCORES =====")
+print(z_score.iloc[-1].round(2))
+
+
+# 6 CORRELATION MATRIX
+
+
+corr_matrix = log_returns.corr()
+
+print("\n===== CORRELATION MATRIX =====")
+print(corr_matrix.round(3))
+
+
+# 7 PORTFOLIO EXPOSURES
+
+exposures = pd.Series({
+    "Cocoa": 1_000_000,
+    "Coffee": 1_000_000,
+    "Sugar": 1_000_000
+})
+
+total_exposure = exposures.sum()
+
+weights = exposures / total_exposure
+
+print("\n===== PORTFOLIO EXPOSURES =====")
+print(exposures)
+
+print(f"\nTotal exposure: ${total_exposure:,.0f}")
+
+print("\nPortfolio weights:")
+print(weights.round(4))
+
+
+# 8 PORTFOLIO RISK
+
+
+portfolio_returns = returns @ weights
+
+cov_matrix = returns.cov() * 252
+
+portfolio_vol = np.sqrt(
+    weights @ cov_matrix @ weights
+)
+
+print("\n===== PORTFOLIO RISK =====")
+
+print("\nAnnualised covariance matrix:")
+print(cov_matrix.round(4))
+
+print(f"\nPortfolio annualised volatility: {portfolio_vol:.2%}")
+
+
+# 9 PORTFOLIO P&L
+
+
+pnl = returns * exposures
+
+portfolio_pnl = pnl.sum(axis=1)
+
+print("\n===== PORTFOLIO P&L =====")
+
+print("\nDaily P&L by commodity:")
+print(pnl.tail().round(2))
+
+print("\nDaily portfolio P&L:")
+print(portfolio_pnl.tail().round(2))
+
+print(f"\nAverage daily P&L: ${portfolio_pnl.mean():,.0f}")
+print(f"Daily P&L standard deviation: ${portfolio_pnl.std():,.0f}")
+print(f"Worst daily P&L: ${portfolio_pnl.min():,.0f}")
+print(f"Best daily P&L: ${portfolio_pnl.max():,.0f}")
+
+
+# 10. HISTORICAL VALUE AT RISK
+# --------------------------------------------------
+
+var_95 = -portfolio_pnl.quantile(0.05)
+var_99 = -portfolio_pnl.quantile(0.01)
+
+
+# 11 EXPECTED SHORTFALL
+
+
+es_95 = -portfolio_pnl[
+    portfolio_pnl <= -var_95
+].mean()
+
+es_99 = -portfolio_pnl[
+    portfolio_pnl <= -var_99
+].mean()
+
+
+# 12 RISK REPORTING
+
+
+print("\n===== HISTORICAL RISK METRICS =====")
+
+print(f"VaR 95%: ${var_95:,.0f}")
+print(f"VaR 99%: ${var_99:,.0f}")
+
+print(f"ES 95%:  ${es_95:,.0f}")
+print(f"ES 99%:  ${es_99:,.0f}")
+
+risk_report = pd.DataFrame({
+    "VaR (USD)": [var_95, var_99],
+    "ES (USD)": [es_95, es_99],
+    "VaR (% exposure)": [
+        var_95 / total_exposure * 100,
+        var_99 / total_exposure * 100
+    ],
+    "ES (% exposure)": [
+        es_95 / total_exposure * 100,
+        es_99 / total_exposure * 100
+    ]
+}, index=["95%", "99%"])
+
+print("\n===== RISK SUMMARY =====")
+print(risk_report.round(2))
+
+
+# 13 VISUALISATION - ROLLING VOLATILITY
+
+
+fig1, ax1 = plt.subplots(figsize=(12, 6))
+
+vol_20d.plot(ax=ax1, linewidth=1.2)
+
+ax1.set_title(
+    "Soft Commodities - 20-Day Annualised Volatility"
+)
+
+ax1.set_xlabel("Date")
+ax1.set_ylabel("Annualised volatility")
+
+ax1.yaxis.set_major_formatter(
+    plt.matplotlib.ticker.PercentFormatter(1)
+)
+
+ax1.grid(alpha=0.3)
+ax1.legend()
+
+fig1.tight_layout()
+
+
+# 14 VISUALISATION - P&L, VaR & ES
+
+
+fig2, ax2 = plt.subplots(figsize=(12, 6))
+
+ax2.hist(
+    portfolio_pnl,
+    bins=60,
+    edgecolor="black",
+    alpha=0.75
+)
+
+ax2.axvline(
+    0,
+    color="grey",
+    linewidth=1
+)
+
+ax2.axvline(
+    -var_95,
+    color="orange",
+    linestyle="--",
+    label=f"VaR 95%: ${var_95:,.0f}"
+)
+
+ax2.axvline(
+    -var_99,
+    color="red",
+    linestyle="--",
+    label=f"VaR 99%: ${var_99:,.0f}"
+)
+
+ax2.axvline(
+    -es_95,
+    color="orange",
+    linestyle=":",
+    label=f"ES 95%: ${es_95:,.0f}"
+)
+
+ax2.axvline(
+    -es_99,
+    color="red",
+    linestyle=":",
+    label=f"ES 99%: ${es_99:,.0f}"
+)
+
+ax2.set_title(
+    "Commodity Portfolio - Historical Market Risk"
+)
+
+ax2.set_xlabel("Daily P&L (USD)")
+ax2.set_ylabel("Frequency")
+ax2.legend()
+ax2.grid(alpha=0.2)
+
+fig2.tight_layout()
+
+
+# 15 EXPORT RESULTS
+
+
+risk_report.to_csv("risk_report.csv")
+
+fig1.savefig("rolling_volatility.png", dpi=300)
+fig2.savefig("portfolio_market_risk.png", dpi=300)
+
+print("\n===== ANALYSIS COMPLETED =====")
+
+plt.show()
